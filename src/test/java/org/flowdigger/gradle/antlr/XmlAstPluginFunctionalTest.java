@@ -209,10 +209,10 @@ public class XmlAstPluginFunctionalTest {
         final Path output = projectDir.toPath().resolve("build/xmlast/sample.xir");
         Assert.assertTrue("Expected generated S-expression file", Files.exists(output));
         final String xir = Files.readString(output, StandardCharsets.UTF_8);
-        Assert.assertTrue("Expected canonical S-expression document root", xir.startsWith("(."));
+        Assert.assertTrue("Expected XIR 1 AST document root", xir.startsWith("(ast"));
         Assert.assertTrue("Expected beautified output line breaks", xir.contains(System.lineSeparator()));
         Assert.assertTrue("Expected ast root node", xir.contains("(ast"));
-        Assert.assertTrue("Expected script rule", xir.contains("name \"script\""));
+        Assert.assertTrue("Expected script rule", xir.contains("name=script"));
         Assert.assertTrue("Expected SELECT token", xir.contains("SELECT"));
     }
 

@@ -44,7 +44,7 @@ Legacy compatibility plugin id also available:
 
 ### `xmlast`
 
-Purpose: convert source files (typically SQL) to XML AST or S-expression output.
+Purpose: convert source files (typically SQL) to XML AST or XIR 1 S-expression output.
 
 Defaults:
 
@@ -112,7 +112,7 @@ tasks.named('antlrG4XmlAst', org.flowdigger.gradle.antlr.XmlAstG4GradleTask) {
 
 ### `antlrG4ToSchema`
 
-Purpose: derive grammar model + AST schema S-expression artifacts from `.g4` files.
+Purpose: derive grammar model + AST schema XIR 1 artifacts from `.g4` files.
 
 Preconfigured defaults:
 

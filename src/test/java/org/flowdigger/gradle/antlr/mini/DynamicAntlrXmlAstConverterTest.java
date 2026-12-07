@@ -85,10 +85,10 @@ public class DynamicAntlrXmlAstConverterTest {
         final Path xirPath = outputDir.toPath().resolve("01_select_star.xir");
         Assert.assertTrue("Expected S-expression output", Files.exists(xirPath));
         final String xir = Files.readString(xirPath, StandardCharsets.UTF_8);
-        Assert.assertTrue("Expected canonical S-expression document", xir.startsWith("(."));
+        Assert.assertTrue("Expected XIR 1 AST document", xir.startsWith("(ast"));
         Assert.assertTrue("Expected beautified line breaks", xir.contains(System.lineSeparator()));
         Assert.assertTrue("Expected ast root node", xir.contains("(ast"));
-        Assert.assertTrue("Expected entry rule attribute", xir.contains("entryRule \"script\""));
+        Assert.assertTrue("Expected entry rule attribute", xir.contains("entryRule=script"));
     }
 
     @Test
@@ -138,7 +138,7 @@ public class DynamicAntlrXmlAstConverterTest {
         Assert.assertTrue("Expected S-expression output", Files.exists(xirPath));
         final String xir = Files.readString(xirPath, StandardCharsets.UTF_8);
         Assert.assertTrue("Expected pathIndex node", xir.contains("(pathIndex"));
-        Assert.assertTrue("Expected compressed path id attribute", xir.contains("pathId \""));
+        Assert.assertTrue("Expected compressed path id attribute", xir.contains("pathId="));
     }
 
     @Test
@@ -398,7 +398,7 @@ public class DynamicAntlrXmlAstConverterTest {
         final Path xirPath = outputDir.toPath().resolve("01_select_star.xir");
         Assert.assertTrue("Expected S-expression output", Files.exists(xirPath));
         final String xir = Files.readString(xirPath, StandardCharsets.UTF_8);
-        Assert.assertTrue("Expected canonical S-expression document", xir.startsWith("(."));
+        Assert.assertTrue("Expected XIR 1 AST document", xir.startsWith("(ast"));
         Assert.assertTrue("Expected ast root node", xir.contains("(ast"));
     }
 

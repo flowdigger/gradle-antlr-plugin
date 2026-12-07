@@ -53,9 +53,9 @@ public class G4toSchemaTaskFunctionalTest {
         Assert.assertTrue(modelFile.isFile());
 
         final String schemaText = Files.readString(schemaFile.toPath(), StandardCharsets.UTF_8);
-        Assert.assertTrue(schemaText.contains("(class Assignment)"));
-        Assert.assertTrue(schemaText.contains("(rel Assignment target Identifier 1)"));
-        Assert.assertTrue(schemaText.contains("(isa FunctionCall Expression)"));
+        Assert.assertTrue(schemaText.contains("(class name=Assignment)"));
+        Assert.assertTrue(schemaText.contains("(rel source=Assignment role=target target=Identifier cardinality=1)"));
+        Assert.assertTrue(schemaText.contains("(isa child=FunctionCall parent=Expression)"));
         Assert.assertFalse(schemaText.contains("(class Terminator)"));
     }
 
@@ -92,7 +92,7 @@ public class G4toSchemaTaskFunctionalTest {
 
         final String schemaXir = Files.readString(schemaPath, StandardCharsets.UTF_8);
         final String modelXir = Files.readString(modelPath, StandardCharsets.UTF_8);
-        Assert.assertTrue(schemaXir.contains("(class Assignment)"));
+        Assert.assertTrue(schemaXir.contains("(class name=Assignment)"));
         Assert.assertTrue(modelXir.contains("(rule assignment"));
     }
 

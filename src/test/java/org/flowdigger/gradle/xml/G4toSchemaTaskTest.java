@@ -36,7 +36,8 @@ public class G4toSchemaTaskTest {
 
         Assert.assertTrue(schemaOut.isFile());
         Assert.assertTrue(modelOut.isFile());
-        Assert.assertTrue(Files.readString(schemaOut.toPath(), StandardCharsets.UTF_8).contains("(class Assignment)"));
+        Assert.assertTrue(Files.readString(schemaOut.toPath(), StandardCharsets.UTF_8)
+                .contains("(class name=Assignment)"));
         Assert.assertTrue(Files.readString(modelOut.toPath(), StandardCharsets.UTF_8).contains("(rule assignment"));
     }
 

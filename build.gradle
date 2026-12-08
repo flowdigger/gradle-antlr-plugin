@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "org.flowdigger.gradle"
-version = '1.1.0'
+version = '1.1.1'
 
 checkstyle {
     toolVersion = '10.26.1'
@@ -38,8 +38,8 @@ repositories {
 
 dependencies {
     implementation 'org.antlr:antlr4-runtime:4.13.1'
-    implementation 'org.flowdigger:xir-sax:1.1.0'
-    implementation 'org.flowdigger:xir-g4:1.1.0'
+    implementation 'org.flowdigger:xir-sax:1.1.1'
+    implementation 'org.flowdigger:xir-g4:1.1.1'
 
     antlr 'org.antlr:antlr4:4.13.1'
 

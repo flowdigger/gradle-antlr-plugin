@@ -88,6 +88,16 @@ tasks.register('xirast', org.flowdigger.gradle.antlr.XmlAstGradleTask) {
 }
 ```
 
+For `.xir`, `beautified` indents AST elements and emits simple token text without
+quotes. Syntax-bearing or whitespace-sensitive text is quoted. `compact` omits
+structural line breaks; token values can still contain line breaks. Both formats
+preserve original token text instead of XML indentation.
+
+Read beautified ASTs with the opt-in `xir-sax` AST mode, for example
+`new XirReader(XirParser.SyntaxMode.XIR1, true)` or `new Xir1Parser(true)`.
+Default XIR parsing preserves indentation as text. Publish `xir-sax` 1.1.1 before
+publishing this plugin version; the sibling composite build supports local development.
+
 ### `antlrG4XmlAst`
 
 Purpose: convert `.g4` files to XML AST with ANTLRv4 defaults preconfigured.

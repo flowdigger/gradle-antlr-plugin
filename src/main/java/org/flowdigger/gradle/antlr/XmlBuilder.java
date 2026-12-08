@@ -68,7 +68,7 @@ import java.util.LinkedList;
  * @author GitHub Copilot
  * @since 0.1.1
  */
-public final class XmlBuilder {
+public final class XmlBuilder implements AstBuilder {
     private final StringBuilder xml;
     private final Deque<String> elementStack;
     private boolean lastWasText;
@@ -238,4 +238,3 @@ public final class XmlBuilder {
                    .replace(">", "&gt;");
     }
 }
-

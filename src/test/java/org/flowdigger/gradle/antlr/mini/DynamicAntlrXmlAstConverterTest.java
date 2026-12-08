@@ -1,6 +1,10 @@
 package org.flowdigger.gradle.antlr.mini;
 
 import org.flowdigger.gradle.antlr.DynamicAntlrXmlAstConverter;
+import org.flowdigger.xir.XirParser;
+import org.flowdigger.xir.XirReader;
+import org.antlr.v4.runtime.CharStreams;
+import org.antlr.v4.runtime.Token;
 import org.gradle.api.GradleException;
 import org.junit.Assert;
 import org.junit.Rule;
@@ -12,6 +16,7 @@ import org.w3c.dom.NodeList;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.StringReader;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -19,11 +24,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import javax.xml.parsers.DocumentBuilderFactory;
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.helpers.DefaultHandler;
 
 public class DynamicAntlrXmlAstConverterTest {
 
@@ -60,6 +69,9 @@ public class DynamicAntlrXmlAstConverterTest {
             final String xml = Files.readString(xmlPath, StandardCharsets.UTF_8);
             Assert.assertTrue("Expected <ast root element in " + xmlName, xml.contains("<ast"));
             Assert.assertTrue("Expected script rule in " + xmlName, xml.contains("name=\"script\""));
+            if (fileName.equals("05_comments_and_strings.sql")) {
+                Assert.assertTrue(xml.contains("<t type=\"SELECT\" line=\"2\" column=\"0\">\nSELECT</t>"));
+            }
         }
     }
 
@@ -89,6 +101,110 @@ public class DynamicAntlrXmlAstConverterTest {
         Assert.assertTrue("Expected beautified line breaks", xir.contains(System.lineSeparator()));
         Assert.assertTrue("Expected ast root node", xir.contains("(ast"));
         Assert.assertTrue("Expected entry rule attribute", xir.contains("entryRule=script"));
+    }
+
+    @Test
+    public void xirFormatsPreserveActualTokensAndCompression() throws Exception {
+        final Path source = VALID_DIR.resolve("05_comments_and_strings.sql");
+        final MiniLexer lexer = new MiniLexer(CharStreams.fromPath(source));
+        final List<String> expected = new ArrayList<>();
+        Token token;
+        do {
+            token = lexer.nextToken();
+            expected.add(token.getLine() + ":" + token.getCharPositionInLine() + ":" + token.getText());
+        } while (token.getType() != Token.EOF);
+
+        for (boolean compression : List.of(false, true)) {
+            for (String format : List.of("compact", "beautified")) {
+                final File output = temporaryFolder.newFolder("xir-" + format + "-" + compression);
+                new DynamicAntlrXmlAstConverter().convertFileTree(
+                        VALID_DIR.toFile(), List.of(source.toFile()), output, ".xir",
+                        MiniLexer.class.getClassLoader(), MiniLexer.class.getName(), MiniParser.class.getName(),
+                        "script", compression, false, format, null);
+                final String xir = Files.readString(output.toPath().resolve("05_comments_and_strings.xir"));
+                Assert.assertTrue(xir.contains("(t type=SELECT line=2 column=0 SELECT)"));
+                Assert.assertTrue(xir.contains("\"'O''Reilly'\""));
+                Assert.assertEquals(compression, xir.contains("(pathIndex"));
+                if (format.equals("compact")) {
+                    Assert.assertFalse(xir.contains("\n"));
+                } else {
+                    Assert.assertTrue(xir.contains("\n  (r"));
+                }
+
+                final List<String> actual = new ArrayList<>();
+                final XirReader reader = new XirReader(XirParser.SyntaxMode.XIR1, true);
+                reader.setContentHandler(new DefaultHandler() {
+                    private StringBuilder text;
+                    private String location;
+
+                    @Override
+                    public void startElement(final String uri, final String local, final String name,
+                                             final Attributes attrs) {
+                        if ("t".equals(name)) {
+                            text = new StringBuilder();
+                            location = attrs.getValue("line") + ":" + attrs.getValue("column") + ":";
+                        }
+                    }
+
+                    @Override
+                    public void characters(final char[] chars, final int start, final int length) {
+                        if (text != null) {
+                            text.append(chars, start, length);
+                        }
+                    }
+
+                    @Override
+                    public void endElement(final String uri, final String local, final String name) {
+                        if ("t".equals(name)) {
+                            actual.add(location + text);
+                            text = null;
+                        }
+                    }
+                });
+                reader.parse(new InputSource(new StringReader(xir)));
+                Assert.assertEquals(expected, actual);
+            }
+        }
+    }
+
+    @Test
+    public void xirPreservesMultilineTokenWithoutXmlLineEndingNormalization() throws Exception {
+        final File sourceDir = temporaryFolder.newFolder("multiline-token-source");
+        final Path source = sourceDir.toPath().resolve("multiline.sql");
+        Files.writeString(source, "SELECT \"line1\r\nline2\" FROM books;", StandardCharsets.UTF_8);
+        final File output = temporaryFolder.newFolder("multiline-token-output");
+        new DynamicAntlrXmlAstConverter().convertFileTree(
+                sourceDir, List.of(source.toFile()), output, ".xir",
+                MiniLexer.class.getClassLoader(), MiniLexer.class.getName(), MiniParser.class.getName(),
+                "script", false, false, "beautified", null);
+
+        final StringBuilder tokenText = new StringBuilder();
+        final XirReader reader = new XirReader(XirParser.SyntaxMode.XIR1, true);
+        reader.setContentHandler(new DefaultHandler() {
+            private boolean quotedIdentifier;
+
+            @Override
+            public void startElement(final String uri, final String local, final String name, final Attributes attrs) {
+                quotedIdentifier = "t".equals(name) && "QUOTED_IDENTIFIER".equals(attrs.getValue("type"));
+            }
+
+            @Override
+            public void characters(final char[] chars, final int start, final int length) {
+                if (quotedIdentifier) {
+                    tokenText.append(chars, start, length);
+                }
+            }
+
+            @Override
+            public void endElement(final String uri, final String local, final String name) {
+                if ("t".equals(name)) {
+                    quotedIdentifier = false;
+                }
+            }
+        });
+        reader.parse(new InputSource(new StringReader(
+                Files.readString(output.toPath().resolve("multiline.xir"), StandardCharsets.UTF_8))));
+        Assert.assertEquals("\"line1\r\nline2\"", tokenText.toString());
     }
 
     @Test

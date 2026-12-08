@@ -1,5 +1,14 @@
 rootProject.name = 'gradle-antlr-plugin'
 
+def xirSaxBuild = file('../xir-sax')
+if (xirSaxBuild.isDirectory()) {
+	includeBuild('../xir-sax') {
+		dependencySubstitution {
+			substitute module('org.flowdigger:xir-sax') using project(':')
+		}
+	}
+}
+
 def xirG4Build = file('../xir-g4')
 if (xirG4Build.isDirectory()) {
 	includeBuild('../xir-g4') {

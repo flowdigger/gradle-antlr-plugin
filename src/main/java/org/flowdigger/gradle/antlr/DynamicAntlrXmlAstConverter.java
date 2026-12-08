@@ -21,12 +21,9 @@ import org.gradle.api.GradleException;
 import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
-import javax.xml.parsers.SAXParserFactory;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.StringReader;
-import java.io.StringWriter;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.net.URI;
@@ -57,8 +54,6 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.stream.Stream;
-import org.xml.sax.InputSource;
-import org.xml.sax.XMLReader;
 
 /**
  * Converts SQL input files to XML AST output using dynamically loaded ANTLR lexer/parser classes.
@@ -80,7 +75,6 @@ public final class DynamicAntlrXmlAstConverter {
     private static final String DECISION_PROFILE_ENABLED_PROPERTY = "xmlast.decision.profile.enabled";
     private static final String DECISION_PROFILE_TOP_N_PROPERTY = "xmlast.decision.profile.top.n";
     private static final String XIR_EXTENSION = ".xir";
-    private static final String SAX_LEXICAL_HANDLER_PROPERTY = "http://xml.org/sax/properties/lexical-handler";
     private static final String XIR_FORMAT_COMPACT = "compact";
     private static final String XIR_FORMAT_BEAUTIFIED = "beautified";
     private static final Charset FALLBACK_ISO_8859_1 = StandardCharsets.ISO_8859_1;
@@ -994,11 +988,12 @@ public final class DynamicAntlrXmlAstConverter {
             collectDecisionProfile(parser);
         }
 
-        final String xml = toXml(parser, parseTree, sourceFile.getFileName().toString(), startRule, compression);
         if (isXirTarget(targetExtension)) {
-            return xmlToXir(xml, xirOutputFormat);
+            final XirAstBuilder builder = new XirAstBuilder(xirOutputFormat);
+            writeAst(builder, parser, parseTree, sourceFile.getFileName().toString(), startRule, compression);
+            return builder.getXir();
         }
-        return xml;
+        return toXml(parser, parseTree, sourceFile.getFileName().toString(), startRule, compression);
     }
 
     private String decodeSourceWithFallback(
@@ -1066,31 +1061,6 @@ public final class DynamicAntlrXmlAstConverter {
             return XirSerializer.OutputFormat.COMPACT;
         }
         throw new IllegalArgumentException("Unsupported outputFormat: '" + outputFormat + "'. Expected 'compact' or 'beautified'.");
-    }
-
-    private String xmlToXir(final String xml, final XirSerializer.OutputFormat outputFormat) throws Exception {
-        final SAXParserFactory factory = SAXParserFactory.newInstance();
-        factory.setNamespaceAware(true);
-
-        // Harden parser features even for in-memory XML to avoid accidental external lookups.
-        try {
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-        } catch (Exception ignored) {
-            // Best effort; default JAXP provider may not expose all flags.
-        }
-
-        final XMLReader reader = factory.newSAXParser().getXMLReader();
-        final StringWriter output = new StringWriter();
-        final XirSerializer serializer = new XirSerializer(
-                output,
-                outputFormat,
-                XirSerializer.SyntaxMode.CANONICAL);
-        reader.setContentHandler(serializer);
-        reader.setProperty(SAX_LEXICAL_HANDLER_PROPERTY, serializer);
-        reader.parse(new InputSource(new StringReader(xml)));
-        return output.toString();
     }
 
     private boolean isDecisionProfilingEnabled() {
@@ -1178,30 +1148,39 @@ public final class DynamicAntlrXmlAstConverter {
             final ParseTree parseTree,
             final String sourceName,
             final String startRule,
-            final boolean compression) {
-        final CompressionState compressionState = compression ? new CompressionState() : null;
+            final boolean compression) throws IOException {
         final XmlBuilder xmlBuilder = new XmlBuilder();
-
         xmlBuilder.writeXmlDeclaration();
-        xmlBuilder.writeStartElement("ast");
-        xmlBuilder.writeAttribute("source", sourceName);
-        xmlBuilder.writeAttribute("entryRule", startRule);
-
-        appendTreeStreaming(xmlBuilder, parseTree, parser, compressionState);
-
-        if (compressionState != null && !compressionState.pathIndex.isEmpty()) {
-            appendPathIndexStreaming(xmlBuilder, compressionState.pathIndex);
-        }
-
-        xmlBuilder.writeEndElement();
+        writeAst(xmlBuilder, parser, parseTree, sourceName, startRule, compression);
         return xmlBuilder.getXml();
     }
 
+    private void writeAst(
+            final AstBuilder builder,
+            final Parser parser,
+            final ParseTree parseTree,
+            final String sourceName,
+            final String startRule,
+            final boolean compression) throws IOException {
+        final CompressionState compressionState = compression ? new CompressionState() : null;
+        builder.writeStartElement("ast");
+        builder.writeAttribute("source", sourceName);
+        builder.writeAttribute("entryRule", startRule);
+
+        appendTreeStreaming(builder, parseTree, parser, compressionState);
+
+        if (compressionState != null && !compressionState.pathIndex.isEmpty()) {
+            appendPathIndexStreaming(builder, compressionState.pathIndex);
+        }
+
+        builder.writeEndElement();
+    }
+
     private void appendTreeStreaming(
-            final XmlBuilder xmlBuilder,
+            final AstBuilder xmlBuilder,
             final ParseTree node,
             final Parser parser,
-            final CompressionState compressionState) {
+            final CompressionState compressionState) throws IOException {
         if (node instanceof RuleNode ruleNode) {
             final int ruleIndex = ruleNode.getRuleContext().getRuleIndex();
             final String ruleName = parser.getRuleNames()[ruleIndex];
@@ -1283,8 +1262,8 @@ public final class DynamicAntlrXmlAstConverter {
     }
 
     private void appendPathIndexStreaming(
-            final XmlBuilder xmlBuilder,
-            final Map<String, String> pathIndex) {
+            final AstBuilder xmlBuilder,
+            final Map<String, String> pathIndex) throws IOException {
         if (pathIndex.isEmpty()) {
             return;
         }

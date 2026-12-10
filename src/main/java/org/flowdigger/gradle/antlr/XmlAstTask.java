@@ -138,6 +138,11 @@ public abstract class XmlAstTask extends DefaultTask {
         return outputFormat;
     }
 
+    @Input
+    public String getXmlSerializationVersion() {
+        return targetExtension.get().equalsIgnoreCase(".xir") ? "xir" : "xml-v2";
+    }
+
     /**
      * Parallelism setting for legacy converter execution.
      *

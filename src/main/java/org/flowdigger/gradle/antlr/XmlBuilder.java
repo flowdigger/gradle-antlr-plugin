@@ -2,6 +2,8 @@ package org.flowdigger.gradle.antlr;
 
 import java.util.Deque;
 import java.util.LinkedList;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * SAX-like XML builder with automatic indentation and escaping.
@@ -70,9 +72,19 @@ import java.util.LinkedList;
  */
 public final class XmlBuilder implements AstBuilder {
     private final StringBuilder xml;
-    private final Deque<String> elementStack;
-    private boolean lastWasText;
+    private final Deque<ElementState> elementStack;
     private boolean inOpenTag;
+
+    private static final class ElementState {
+        private final String name;
+        private final List<int[]> indentation = new ArrayList<>();
+        private boolean hasText;
+        private boolean hasChildren;
+
+        private ElementState(final String name) {
+            this.name = name;
+        }
+    }
 
     /**
      * Creates a new XML builder with 16KB initial buffer.
@@ -80,7 +92,6 @@ public final class XmlBuilder implements AstBuilder {
     public XmlBuilder() {
         this.xml = new StringBuilder(16384);
         this.elementStack = new LinkedList<>();
-        this.lastWasText = false;
         this.inOpenTag = false;
     }
 
@@ -103,12 +114,18 @@ public final class XmlBuilder implements AstBuilder {
             throw new IllegalArgumentException("Element name cannot be null or empty");
         }
         closeOpenTag();
-        if (!lastWasText) {
-            writeIndent();
+        if (!elementStack.isEmpty()) {
+            final ElementState parent = elementStack.peek();
+            if (!parent.hasText) {
+                final int start = xml.length();
+                xml.append('\n');
+                writeIndent();
+                parent.indentation.add(new int[]{start, xml.length()});
+            }
+            parent.hasChildren = true;
         }
         xml.append("<").append(name);
-        elementStack.push(name);
-        lastWasText = false;
+        elementStack.push(new ElementState(name));
         inOpenTag = true;
     }
 
@@ -141,8 +158,16 @@ public final class XmlBuilder implements AstBuilder {
     public void writeCharacters(final String text) {
         closeOpenTag();
         if (!elementStack.isEmpty()) {
+            final ElementState current = elementStack.peek();
+            if (!current.hasText) {
+                for (int i = current.indentation.size() - 1; i >= 0; i--) {
+                    final int[] range = current.indentation.get(i);
+                    xml.delete(range[0], range[1]);
+                }
+                current.indentation.clear();
+            }
             xml.append(escapeXmlText(text));
-            lastWasText = true;
+            current.hasText = true;
         }
     }
 
@@ -158,13 +183,16 @@ public final class XmlBuilder implements AstBuilder {
         }
 
         closeOpenTag();
-        final String name = elementStack.pop();
+        final ElementState current = elementStack.pop();
 
-        if (!lastWasText) {
+        if (current.hasChildren && !current.hasText) {
+            xml.append('\n');
             writeIndent();
         }
-        xml.append("</").append(name).append(">\n");
-        lastWasText = false;
+        xml.append("</").append(current.name).append(">");
+        if (elementStack.isEmpty()) {
+            xml.append('\n');
+        }
     }
 
     /**
@@ -187,7 +215,7 @@ public final class XmlBuilder implements AstBuilder {
      */
     private void closeOpenTag() {
         if (inOpenTag) {
-            xml.append(">\n");
+            xml.append(">");
             inOpenTag = false;
         }
     }
@@ -235,6 +263,7 @@ public final class XmlBuilder implements AstBuilder {
         }
         return value.replace("&", "&amp;")
                    .replace("<", "&lt;")
-                   .replace(">", "&gt;");
+                   .replace(">", "&gt;")
+                   .replace("\r", "&#13;");
     }
 }

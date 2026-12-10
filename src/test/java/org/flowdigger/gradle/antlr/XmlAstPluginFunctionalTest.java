@@ -3,6 +3,7 @@ package org.flowdigger.gradle.antlr;
 import com.sun.net.httpserver.HttpServer;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
+import org.gradle.testkit.runner.TaskOutcome;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -704,6 +705,95 @@ public class XmlAstPluginFunctionalTest {
         final BuildResult secondRun = run(projectDir, "xmlast", "--rerun-tasks");
 
         Assert.assertTrue("Expected skip notice for up-to-date file", secondRun.getOutput().contains("[SKIP] sample.sql"));
+    }
+
+    @Test
+    public void resumesAfterFailuresAndFormatChanges() throws Exception {
+        final File projectDir = temporaryFolder.newFolder("functional-format-changes");
+        writeSettings(projectDir);
+        writeBuildFile(projectDir, """
+                plugins {
+                    id 'java'
+                    id 'antlr'
+                    id 'org.flowdigger.antlr'
+                }
+                repositories { mavenCentral() }
+                dependencies {
+                    antlr 'org.antlr:antlr4:4.13.1'
+                    implementation 'org.antlr:antlr4-runtime:4.13.1'
+                }
+                generateGrammarSource { arguments += ['-package', 'e2e'] }
+                tasks.named('xmlast', org.flowdigger.gradle.antlr.XmlAstGradleTask) {
+                    sourceDirectory.set(layout.projectDirectory.dir('src/main/sql'))
+                    destinationDirectory.set(layout.projectDirectory.dir('build/xmlast'))
+                    parserClassName.set('e2e.MiniParser')
+                    lexerClassName.set('e2e.MiniLexer')
+                    startRule.set('script')
+                    targetExtension.set('.xir')
+                    outputFormat.set(providers.gradleProperty('format').orElse('compact'))
+                    force.set(providers.gradleProperty('force').map { it == 'true' }.orElse(false))
+                    failOnError.set(providers.gradleProperty('tolerateFailure').map { it != 'true' }.orElse(true))
+                }
+                """);
+        writeFile(projectDir, "src/main/antlr/MiniLexer.g4", """
+                lexer grammar MiniLexer;
+                SELECT: 'SELECT';
+                FROM: 'FROM';
+                STAR: '*';
+                SEMI: ';';
+                IDENTIFIER: [a-zA-Z_] [a-zA-Z_0-9]*;
+                WS: [ \\t\\r\\n]+ -> skip;
+                """);
+        writeFile(projectDir, "src/main/antlr/MiniParser.g4", """
+                parser grammar MiniParser;
+                options { tokenVocab=MiniLexer; }
+                script: SELECT STAR FROM IDENTIFIER SEMI EOF;
+                """);
+        writeFile(projectDir, "src/main/sql/sample.sql", "SELECT * FROM employees;");
+        writeFile(projectDir, "src/main/sql/broken.sql", "INVALID SQL;");
+        writeFile(projectDir, "build/xmlast/unmanaged.txt", "keep");
+        final Path output = projectDir.toPath().resolve("build/xmlast/sample.xir");
+        final Path brokenOutput = projectDir.toPath().resolve("build/xmlast/broken.xir");
+        final Path state = projectDir.toPath().resolve("build/xmlast-state/xmlast.txt");
+
+        final BuildResult initial = run(projectDir, "xmlast", "-Pformat=compact", "-PtolerateFailure=true", "--configuration-cache");
+        Assert.assertTrue("Unmanaged file lost on initial conversion:\n" + initial.getOutput(),
+                Files.exists(projectDir.toPath().resolve("build/xmlast/unmanaged.txt")));
+        final String compact = Files.readString(output);
+        Assert.assertTrue(compact, compact.startsWith("(ast"));
+        Assert.assertFalse(compact, compact.contains("\n"));
+        Assert.assertFalse("Tolerated conversion failure must not record state", Files.exists(state));
+        Assert.assertFalse(Files.exists(brokenOutput));
+        Files.setLastModifiedTime(output, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 60000));
+
+        final BuildResult retry = run(projectDir, "xmlast", "-Pformat=compact", "-PtolerateFailure=true", "--configuration-cache");
+        Assert.assertTrue(retry.getOutput(), retry.getOutput().contains("[SKIP] sample.sql"));
+        Assert.assertTrue(retry.getOutput(), retry.getOutput().contains("[FAILURE]"));
+        Assert.assertNotEquals(TaskOutcome.UP_TO_DATE, retry.task(":xmlast").getOutcome());
+        Assert.assertTrue(retry.getOutput(), retry.getOutput().contains("Configuration cache entry reused."));
+        Assert.assertEquals(compact, Files.readString(output));
+
+        final BuildResult strictFailure = runAndFail(projectDir, "xmlast", "-Pformat=compact", "--configuration-cache");
+        Assert.assertTrue(strictFailure.getOutput(), strictFailure.getOutput().contains("[SKIP] sample.sql"));
+        Assert.assertFalse(Files.exists(brokenOutput));
+        Assert.assertFalse(Files.exists(state));
+
+        writeFile(projectDir, "src/main/sql/broken.sql", "SELECT * FROM employees;");
+        final BuildResult resumed = run(projectDir, "xmlast", "-Pformat=beautified", "--configuration-cache");
+        Assert.assertTrue(resumed.getOutput(), resumed.getOutput().contains("[SKIP] sample.sql"));
+        Assert.assertEquals(compact, Files.readString(output));
+        Assert.assertTrue(Files.readString(brokenOutput).contains("\n"));
+        Assert.assertTrue(Files.exists(state));
+        Assert.assertEquals(TaskOutcome.UP_TO_DATE,
+                run(projectDir, "xmlast", "-Pformat=beautified", "--configuration-cache").task(":xmlast").getOutcome());
+
+        Files.delete(state);
+        final BuildResult missingState = run(projectDir, "xmlast", "-Pformat=beautified", "--configuration-cache");
+        Assert.assertTrue(missingState.getOutput(), missingState.getOutput().contains("[SKIP] sample.sql"));
+        Assert.assertEquals(compact, Files.readString(output));
+        run(projectDir, "xmlast", "-Pformat=beautified", "-Pforce=true", "--configuration-cache");
+        Assert.assertTrue(Files.readString(output).contains("\n"));
+        Assert.assertEquals("keep", Files.readString(projectDir.toPath().resolve("build/xmlast/unmanaged.txt")));
     }
 
     private static HttpServer startStaticServer(final Path rootDirectory) throws IOException {

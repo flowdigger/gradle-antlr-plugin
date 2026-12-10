@@ -92,11 +92,34 @@ For `.xir`, `beautified` indents AST elements and emits simple token text withou
 quotes. Syntax-bearing or whitespace-sensitive text is quoted. `compact` omits
 structural line breaks; token values can still contain line breaks. Both formats
 preserve original token text instead of XML indentation.
+XML ASTs likewise preserve token text exactly; line breaks are added between
+element-only AST nodes, not before token text. Actual multiline tokens retain
+their original line breaks.
 
 Read beautified ASTs with the opt-in `xir-sax` AST mode, for example
 `new XirReader(XirParser.SyntaxMode.XIR1, true)` or `new Xir1Parser(true)`.
-Default XIR parsing preserves indentation as text. Publish `xir-sax` 1.1.1 before
-publishing this plugin version; the sibling composite build supports local development.
+Default XIR parsing preserves indentation as text. Publish `xir-sax` and
+`xir-g4` 1.1.2 before publishing this plugin version; sibling composite builds
+support local development. `mavenLocal()` takes precedence over Maven Central
+for dependencies, so local artifacts can override published artifacts.
+
+With `force=false`, each nonempty output newer than its source is reused, even
+when a previous run was interrupted, failed, or has no state file. Missing, empty,
+or older outputs are parsed again. A task-owned state file under
+`build/xmlast-state` tracks successful completion so Gradle retries failed
+conversions, including tolerated failures. Output is written to a temporary file
+and published atomically; abrupt termination can leave an unused temporary file.
+
+Changing XIR `outputFormat`, the XML serializer, or parser configuration does
+not invalidate existing outputs with `force=false`; output may therefore contain
+mixed formats or reflect older parser settings. A different target extension
+uses different output paths. Set `force=true` and ensure the task executes to
+regenerate all selected files. Gradle can still mark a forced task up-to-date
+on subsequent builds; use `--rerun-tasks` when a fresh execution is needed.
+Existing nonempty partial outputs from older plugin versions cannot be detected
+by the timestamp check; remove or force-regenerate suspect files.
+Only selected outputs are registered as task outputs, so unrelated files in the
+destination directory are not claimed by the task.
 
 ### `antlrG4XmlAst`
 

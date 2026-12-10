@@ -70,9 +70,56 @@ public class DynamicAntlrXmlAstConverterTest {
             Assert.assertTrue("Expected <ast root element in " + xmlName, xml.contains("<ast"));
             Assert.assertTrue("Expected script rule in " + xmlName, xml.contains("name=\"script\""));
             if (fileName.equals("05_comments_and_strings.sql")) {
-                Assert.assertTrue(xml.contains("<t type=\"SELECT\" line=\"2\" column=\"0\">\nSELECT</t>"));
+                Assert.assertTrue(xml.contains("<t type=\"SELECT\" line=\"2\" column=\"0\">SELECT</t>"));
             }
         }
+    }
+
+    @Test
+    public void removesOldOutputWhenReplacementFails() throws Exception {
+        final File sourceDir = temporaryFolder.newFolder("failed-replacement-source");
+        final File outputDir = temporaryFolder.newFolder("failed-replacement-output");
+        final Path source = sourceDir.toPath().resolve("sample.sql");
+        final Path output = outputDir.toPath().resolve("sample.xml");
+        Files.writeString(source, "INVALID SQL;");
+        Files.writeString(output, "previous output");
+
+        Assert.assertThrows(GradleException.class, () -> new DynamicAntlrXmlAstConverter().convertFileTree(
+                sourceDir, List.of(source.toFile()), outputDir, ".xml",
+                MiniLexer.class.getClassLoader(), MiniLexer.class.getName(), MiniParser.class.getName(),
+                "script", false, false, null));
+        Assert.assertFalse("Failed replacement must be retried", Files.exists(output));
+    }
+
+    @Test
+    public void cleansTemporaryOutputWhenPublicationFails() throws Exception {
+        final File outputDir = temporaryFolder.newFolder("failed-publication");
+        final Path output = Files.createDirectory(outputDir.toPath().resolve("sample.xml"));
+        Files.writeString(output.resolve("keep"), "keep");
+        final Method write = DynamicAntlrXmlAstConverter.class.getDeclaredMethod(
+                "writeOutputAtomically", Path.class, String.class);
+        write.setAccessible(true);
+
+        final InvocationTargetException failure = Assert.assertThrows(InvocationTargetException.class,
+                () -> write.invoke(new DynamicAntlrXmlAstConverter(), output, "new output"));
+        Assert.assertTrue(failure.getCause() instanceof IOException);
+        Assert.assertEquals("keep", Files.readString(output.resolve("keep")));
+        try (Stream<Path> files = Files.list(outputDir.toPath())) {
+            Assert.assertEquals(List.of(output), files.toList());
+        }
+    }
+
+    @Test
+    public void rejectsOutputThatWouldOverwriteInput() throws Exception {
+        final File sourceDir = temporaryFolder.newFolder("same-input-output");
+        final Path source = sourceDir.toPath().resolve("sample.sql");
+        Files.writeString(source, "SELECT * FROM employees;");
+
+        Assert.assertThrows(GradleException.class, () -> new DynamicAntlrXmlAstConverter().convertFileTree(
+                sourceDir, List.of(source.toFile()), sourceDir, ".sql",
+                MiniLexer.class.getClassLoader(), MiniLexer.class.getName(), MiniParser.class.getName(),
+                "script", false, false, null));
+        Assert.assertEquals("SELECT * FROM employees;", Files.readString(source));
     }
 
     @Test
@@ -101,6 +148,34 @@ public class DynamicAntlrXmlAstConverterTest {
         Assert.assertTrue("Expected beautified line breaks", xir.contains(System.lineSeparator()));
         Assert.assertTrue("Expected ast root node", xir.contains("(ast"));
         Assert.assertTrue("Expected entry rule attribute", xir.contains("entryRule=script"));
+    }
+
+    @Test
+    public void xmlPreservesLexerTokensIncludingMultilineCarriageReturns() throws Exception {
+        final File sourceDir = temporaryFolder.newFolder("xml-token-source");
+        final Path source = sourceDir.toPath().resolve("tokens.sql");
+        Files.writeString(source, "SELECT \"line1\r\nline2\" FROM books;", StandardCharsets.UTF_8);
+        final List<String> expected = new ArrayList<>();
+        final MiniLexer lexer = new MiniLexer(CharStreams.fromPath(source));
+        Token token;
+        do {
+            token = lexer.nextToken();
+            expected.add(token.getText());
+        } while (token.getType() != Token.EOF);
+        final File output = temporaryFolder.newFolder("xml-token-output");
+        new DynamicAntlrXmlAstConverter().convertFileTree(
+                sourceDir, List.of(source.toFile()), output, ".xml",
+                MiniLexer.class.getClassLoader(), MiniLexer.class.getName(), MiniParser.class.getName(),
+                "script", false, false, null);
+        final Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(output.toPath().resolve("tokens.xml").toFile());
+        final NodeList tokens = document.getElementsByTagName("t");
+        final List<String> actual = new ArrayList<>();
+        for (int i = 0; i < tokens.getLength(); i++) {
+            actual.add(tokens.item(i).getTextContent());
+        }
+        Assert.assertEquals(expected, actual);
+        Assert.assertEquals("\"line1\r\nline2\"", actual.get(1));
     }
 
     @Test

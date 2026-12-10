@@ -16,7 +16,9 @@ import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputDirectory;
-import org.gradle.api.tasks.OutputDirectory;
+import org.gradle.api.tasks.OutputFile;
+import org.gradle.api.tasks.OutputFiles;
+import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
@@ -25,6 +27,8 @@ import org.gradle.work.DisableCachingByDefault;
 
 import javax.inject.Inject;
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.FileSystems;
@@ -52,6 +56,7 @@ public abstract class XmlAstGradleTask extends DefaultTask {
     private final DirectoryProperty sourceDirectory;
     private final String projectDirPath;
     private final DirectoryProperty destinationDirectory;
+    private final RegularFileProperty formatStateFile;
     private final Property<String> grammar;
     private final Property<String> targetExtension;
     private final Property<String> outputFormat;
@@ -89,6 +94,9 @@ public abstract class XmlAstGradleTask extends DefaultTask {
         this.projectDirPath = getProject().getProjectDir().getAbsolutePath();
         sourceDirectory = objects.directoryProperty();
         destinationDirectory = objects.directoryProperty();
+        formatStateFile = objects.fileProperty().convention(
+                getProject().getLayout().getBuildDirectory().file("xmlast-state/" + getName() + ".txt"));
+        getOutputs().upToDateWhen(task -> ((XmlAstGradleTask) task).getFormatStateFile().get().getAsFile().isFile());
         grammar = objects.property(String.class).convention(GrammarConstants.DEFAULT_GRAMMAR);
         targetExtension = objects.property(String.class).convention(GrammarConstants.DEFAULT_FILE_EXTENSION);
         outputFormat = objects.property(String.class).convention("compact");
@@ -136,9 +144,37 @@ public abstract class XmlAstGradleTask extends DefaultTask {
      *
      * @return output directory property.
      */
-    @OutputDirectory
+    @Internal
     public DirectoryProperty getDestinationDirectory() {
         return destinationDirectory;
+    }
+
+    /**
+     * Generated files, excluding unrelated files in the destination directory.
+     *
+     * @return outputs corresponding to selected source files.
+     */
+    @OutputFiles
+    public List<File> getGeneratedFiles() {
+        final File sourceDir = sourceDirectory.get().getAsFile();
+        if (!sourceDir.isDirectory()) {
+            return List.of();
+        }
+        final Path sourceRoot = sourceDir.toPath();
+        final Path destinationRoot = destinationDirectory.get().getAsFile().toPath();
+        return selectSourceFiles(sourceRoot, includes.get(), excludes.get()).stream()
+                .map(file -> destinationRoot.resolve(mapTarget(sourceRoot.relativize(file.toPath()).toString())).toFile())
+                .toList();
+    }
+
+    /**
+     * Task-owned state indicating whether the last conversion completed successfully.
+     *
+     * @return format state file property.
+     */
+    @OutputFile
+    public RegularFileProperty getFormatStateFile() {
+        return formatStateFile;
     }
 
     /**
@@ -173,6 +209,11 @@ public abstract class XmlAstGradleTask extends DefaultTask {
     @Input
     public Property<String> getOutputFormat() {
         return outputFormat;
+    }
+
+    @Input
+    public String getXmlSerializationVersion() {
+        return targetExtension.get().equalsIgnoreCase(".xir") ? "xir" : "xml-v2";
     }
 
     /**
@@ -439,7 +480,8 @@ public abstract class XmlAstGradleTask extends DefaultTask {
     /**
      * Runs conversion for all selected files from source directory to destination directory.
      *
-     * <p>When {@code force=false}, files are converted only if missing or out-of-date.</p>
+     * <p>When {@code force=false}, files are converted if missing or out-of-date,
+     * regardless of the state of a previous conversion.</p>
      */
     @TaskAction
     public void convert() {
@@ -466,24 +508,48 @@ public abstract class XmlAstGradleTask extends DefaultTask {
 
         // Select and filter files for processing
         final List<File> selectedFiles = selectSourceFiles(sourceDir.toPath(), includes.get(), excludes.get());
+        final Path statePath = formatStateFile.get().getAsFile().toPath();
+        final String state = sourceDir.getAbsolutePath() + "\n" + destinationDir.getAbsolutePath() + "\n"
+                + extension + "\n" + (extension.equalsIgnoreCase(".xir") ? outputFormatValue : "xml-v2") + "\n";
         final List<File> jobs = applyUpToDateCheck(sourceDir.toPath(), destinationDir.toPath(), selectedFiles);
 
         if (jobs.isEmpty()) {
+            writeFormatState(statePath, state);
             getLogger().info("No files selected for conversion in {}", sourceDir);
             logIndentedSummary(new DynamicAntlrXmlAstConverter.ConversionStats(0, 0, 0, 0), executionModel.get(), parallelism.get());
             return;
         }
 
         // Execute conversion and handle results
-        performConversion(sourceDir, destinationDir, resolvedConfig, extension, outputFormatValue, parallelismValue,
-                         executionModelValue, jobs, runStartNanos);
+        invalidateFormatState(statePath);
+        if (performConversion(sourceDir, destinationDir, resolvedConfig, extension, outputFormatValue, parallelismValue,
+                              executionModelValue, jobs, runStartNanos)) {
+            writeFormatState(statePath, state);
+        }
+    }
+
+    private void invalidateFormatState(final Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ex) {
+            throw new GradleException("Cannot invalidate parser format state " + path, ex);
+        }
+    }
+
+    private void writeFormatState(final Path path, final String state) {
+        try {
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, state, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new GradleException("Cannot write parser format state " + path, ex);
+        }
     }
 
     /**
      * Validates configuration parameters and executes the conversion process.
      * Handles both success and failure paths with proper cleanup and logging.
      */
-    private void performConversion(
+    private boolean performConversion(
             final File sourceDir,
             final File destinationDir,
             final ResolvedParserConfig resolvedConfig,
@@ -600,6 +666,7 @@ public abstract class XmlAstGradleTask extends DefaultTask {
         if (!failures.isEmpty() && failOnError.get()) {
             throw new GradleException(String.join(System.lineSeparator(), failures));
         }
+        return failures.isEmpty() && conversionStats.filesWithErrors() == 0;
     }
 
     /**

@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnmappableCharacterException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -357,6 +358,10 @@ public final class DynamicAntlrXmlAstConverter {
         for (File sourceFile : sourceFiles) {
             final Path relative = sourceRoot.toPath().relativize(sourceFile.toPath());
             final Path output = destinationRoot.toPath().resolve(mapTarget(relative, targetExtension));
+            if (sourceFile.toPath().toAbsolutePath().normalize().equals(output.toAbsolutePath().normalize())
+                    || (Files.exists(output) && Files.isSameFile(sourceFile.toPath(), output))) {
+                throw new IOException("Parser output cannot overwrite its input: " + output);
+            }
             Files.createDirectories(output.getParent());
             jobs.add(new ConversionJob(index++, sourceFile, relative, output));
         }
@@ -494,6 +499,7 @@ public final class DynamicAntlrXmlAstConverter {
         final long fileStartNanos = System.nanoTime();
         currentBinding.set(binding);
         try {
+            Files.deleteIfExists(job.output());
             final String content = parseToTarget(
                     job.sourceFile().toPath(),
                     binding,
@@ -502,10 +508,10 @@ public final class DynamicAntlrXmlAstConverter {
                     xirOutputFormat,
                     compression,
                     outcomeLogger);
-            Files.writeString(job.output(), content, StandardCharsets.UTF_8);
-            final long durationNanos = System.nanoTime() - fileStartNanos;
             final long lineCount = isLineCountMetricsEnabled() ? countLines(job.sourceFile().toPath()) : 0L;
             final long byteCount = job.sourceFile().length();
+            writeOutputAtomically(job.output(), content);
+            final long durationNanos = System.nanoTime() - fileStartNanos;
             return ConversionOutcome.success(
                     job.index(),
                     toPortablePath(job.relativePath()) + " " + formatDurationSeconds(durationNanos)
@@ -516,6 +522,7 @@ public final class DynamicAntlrXmlAstConverter {
             if (message != null && message.startsWith("Parse failed for ")) {
                 return ConversionOutcome.failure(job.index(), message, System.nanoTime() - fileStartNanos);
             }
+
             return ConversionOutcome.failure(
                     job.index(),
                     "Conversion failed for " + job.sourceFile() + ": " + describeThrowable(ex),
@@ -524,6 +531,16 @@ public final class DynamicAntlrXmlAstConverter {
             currentBinding.remove();
             binding.clearDFACaches();
             maybeRunAggressiveGc(outcomeLogger);
+        }
+    }
+
+    private void writeOutputAtomically(final Path output, final String content) throws IOException {
+        final Path temporary = Files.createTempFile(output.getParent(), ".xmlast-", ".tmp");
+        try {
+            Files.writeString(temporary, content, StandardCharsets.UTF_8);
+            Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 
